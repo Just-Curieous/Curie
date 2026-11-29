@@ -646,7 +646,10 @@ def claude_code_status(stream_log: str) -> str:
         for line in f:
             if '"type":"result"' in line:
                 try:
-                    status = json.loads(line).get("subtype") or status
+                    event = json.loads(line)
                 except json.JSONDecodeError:
-                    pass
+                    continue
+                status = event.get("subtype") or status
+                if status == "success" and event.get("is_error"):  # last API call failed, e.g. HTTP 429
+                    status = event.get("terminal_reason") or "api_error"
     return status

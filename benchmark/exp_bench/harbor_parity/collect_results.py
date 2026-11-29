@@ -39,15 +39,20 @@ VALID_STATUSES = {"success", "error_max_turns", "timeout"}
 
 
 def stream_status(stream_log: Path) -> str:
-    """Subtype of the final result event of a Claude Code stream-json log."""
+    """Subtype of the final result event of a Claude Code stream-json log (api_error when it reports is_error)."""
     status = "no_result" if stream_log.exists() else "no_log"
     if stream_log.exists():
         for line in stream_log.read_text(errors="replace").splitlines():
             if '"type":"result"' in line:
                 try:
-                    status = json.loads(line).get("subtype") or status
+                    event = json.loads(line)
                 except json.JSONDecodeError:
-                    pass
+                    continue
+                status = event.get("subtype") or status
+                if status == "success" and event.get("is_error"):
+                    # Claude Code ends with subtype success when the last API call failed
+                    # (e.g. HTTP 429 after its retries); the run never finished the task.
+                    status = event.get("terminal_reason") or "api_error"
     return status
 
 
@@ -121,6 +126,8 @@ def load_original(args, task_ids: list[str]) -> list[dict]:
             agent_dir = root / "logs" / conference / paper_id / args.agent_name / model_id / f"{stem}_eval_gen_{args.agent_name}_logs.txt.claude-code"
             status_file = agent_dir / "status.txt"
             status = status_file.read_text().strip() if status_file.exists() else stream_status(agent_dir / "claude-code.txt")
+            if status == "success":  # status.txt written before API errors were told apart
+                status = stream_status(agent_dir / "claude-code.txt")
             judge = folder / f"{stem}_eval_judge.json"
             values[task_id] = None
             if status not in VALID_STATUSES:
