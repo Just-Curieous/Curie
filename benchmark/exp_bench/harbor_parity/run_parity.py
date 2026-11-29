@@ -230,7 +230,7 @@ def main() -> None:
         if args.mode == "judge":  # judge.py skips tasks without a generation output
             todo = [it for it in todo
                     if any(output_file(args, conference, paper_id, model_id, i, it, "generate").exists() for i in indices)]
-        markers = {it: EXP_BENCH_DIR / PARITY_DIR / "attempts" / args.mode / f"{args.agent_name}_{model_id}"
+        markers = {it: EXP_BENCH_DIR / args.output_root / "attempts" / args.mode / f"{args.agent_name}_{model_id}"
                    / f"{conference}_{paper_id}_iter_{it}_duration_{args.max_duration}" for it in todo}
         if not args.retry:
             todo = [it for it in todo if not markers[it].exists()]
