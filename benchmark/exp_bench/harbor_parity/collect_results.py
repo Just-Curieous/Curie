@@ -23,7 +23,7 @@ from collections import defaultdict
 from pathlib import Path
 
 EXP_BENCH_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_TASK_IDS = Path(__file__).resolve().parent / "data" / "parity_task_ids.txt"
+DEFAULT_TASK_IDS = Path(__file__).resolve().parent / "data" / "parity_cpu_task_ids.txt"
 METRICS = [
     "design",
     "implementation",

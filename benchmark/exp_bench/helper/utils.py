@@ -588,7 +588,8 @@ def call_claude_code_with_prompt(full_prompt: str, config: dict, github_workspac
     log_dir = log_path + ".claude-code"
     os.makedirs(log_dir, exist_ok=True)
     has_gpu = shutil.which("nvidia-smi") is not None and subprocess.call(["nvidia-smi"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
-    gpu_args = ["--gpus", config.get("sandbox_gpus", "all")] if has_gpu else []  # as upstream's OpenHands sandbox
+    gpus = str(config.get("sandbox_gpus", "all"))
+    gpu_args = ["--gpus", gpus] if has_gpu and gpus not in ("", "0") else []  # as upstream's OpenHands sandbox
     subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "-w", "/workspace",
                     "-v", f"{config['base_dir']}/{github_workspace_path}:/workspace",
                     "-v", f"{config['base_dir']}/{log_dir}:/logs/agent",

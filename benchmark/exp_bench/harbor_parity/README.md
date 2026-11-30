@@ -5,6 +5,23 @@ This branch runs the EXP-Bench harness on the same tasks as the
 from both can be compared. Without the keys `run_parity.py` adds to the task config, the
 harness behaves as upstream.
 
+## Results
+
+Claude Code 2.1.330 with `claude-haiku-5-5` as agent and judge, 27 tasks, 3 runs per side
+(percent, mean ± sample SEM). The run ranges overlap on all four metrics.
+
+| Metric | This harness | Harbor adapter |
+|---|---|---|
+| Conclusion (C) | 27.16 ± 3.27 | 29.63 ± 3.70 |
+| Design (D) | 36.41 ± 4.79 | 43.70 ± 2.06 |
+| Implementation (I) | 59.21 ± 0.87 | 54.23 ± 1.87 |
+| Execution (E) | 54.32 ± 3.27 | 62.96 ± 5.66 |
+
+Raw outputs of both sides:
+[harborframework/parity-experiments#331](https://huggingface.co/datasets/harborframework/parity-experiments/discussions/331)
+(files in [jingjia/exp-bench-parity-experiments](https://huggingface.co/datasets/jingjia/exp-bench-parity-experiments/tree/eed8b028ea51e291860d0e512d94913d0a955dae/adapters/exp-bench)).
+Details and caveats are in the adapter's README and `parity_experiment.json`.
+
 ## Changes to the harness
 
 | Change | Where | Why |
@@ -17,14 +34,18 @@ harness behaves as upstream.
 | Build arguments for version pins | `ExpDockerfile_default`, `build_image.sh` | The floating versions upstream installs no longer build the image. |
 | Selected iterations, optional docker prune, `docker exec -i` | `evaluation/main_eval.py` | Run 2 and 3 separately; keep other containers on shared hosts; run without a TTY. |
 
-Task list and records: `data/parity_task_ids.txt` (the adapter's parity subset, 57 tasks) and
-`data/exp_bench_tasks.json.gz` (the adapter's task bundle).
+Task lists and records, the same files as in the adapter:
+
+- `data/parity_cpu_task_ids.txt`: the 27 tasks parity was run on (the default), whose
+  experiment can finish on CPU within the 30-minute limit.
+- `data/parity_task_ids.txt`: the planned 57-task subset (the 27 plus 30 GPU tasks, which
+  follow with `--sandbox-gpus 1`).
+- `data/exp_bench_tasks.json.gz`: the adapter's task bundle.
 
 ## Run
 
-From `benchmark/exp_bench` on a Linux x86_64 host with Docker, Python ≥ 3.12 and NVIDIA GPUs
-(each sandbox gets `--gpus 1`, as each parity task does on the Harbor side; `--sandbox-gpus`
-changes it):
+From `benchmark/exp_bench` on a Linux x86_64 host with Docker and Python ≥ 3.12. No GPU is
+needed for the default task list.
 
 ```bash
 harbor_parity/build_image.sh
@@ -38,14 +59,19 @@ python harbor_parity/collect_results.py --agent-env evaluation/setup/env-parity-
     --iterations 1 2 3 --harbor-jobs <harbor job dir per run> --out outputs/harbor_parity/parity_results.json
 ```
 
-Each task gets one attempt per iteration. Rerun rule, the same as for the Harbor jobs: a
-run whose Claude Code stream ends with `success` or `error_max_turns`, or that hits the time
+The reported runs used 16-CPU / 64 GB VMs, the 27 tasks split by paper into 7 groups run at
+the same time (`--task-ids` with one file per group).
+
+Each task gets one attempt per iteration. Rerun rule, the same as for the Harbor jobs: a run
+whose Claude Code stream ends with `success` or `error_max_turns`, or that hits the time
 limit, is a result (0 without an answer); any other run (API error, `error_during_execution`,
 no result event, setup failure) is an infrastructure failure. The launcher writes the status
 next to the agent log (`status.txt`); `collect_results.py` excludes infrastructure failures,
-lists them for a rerun (`--retry`) and lists scored runs without a judge result for regrading. Harbor side
-(adapter repository):
+lists them for a rerun (`--retry`) and lists scored runs without a judge result for regrading.
+
+Harbor side, from the root of the adapters repository, one job per run:
 
 ```bash
+(cd src/exp-bench && uv run exp-bench --split parity --output-dir ../../datasets/exp-bench-parity)
 harbor run -c src/exp-bench/run_exp-bench_parity.yaml
 ```

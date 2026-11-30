@@ -169,7 +169,7 @@ def build_config(args, conference, paper_id, rec0, indices, iterations, model_id
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("mode", choices=["generate", "judge"])
-    parser.add_argument("--task-ids", nargs="+", default=[str(HERE / "data" / "parity_task_ids.txt")],
+    parser.add_argument("--task-ids", nargs="+", default=[str(HERE / "data" / "parity_cpu_task_ids.txt")],
                         help="Files with one task id per line and/or literal task ids.")
     parser.add_argument("--bundle", type=Path, default=HERE / "data" / "exp_bench_tasks.json.gz")
     parser.add_argument("--agent-env", required=True, help='Agent env file (export MODEL="..." plus credentials).')
@@ -183,7 +183,7 @@ def main() -> None:
                         help="CLI flags of Harbor's claude-code agent for the same kwargs.")
     parser.add_argument("--sandbox-cpus", type=int, default=4, help="As cpus in the adapter's task.toml.")
     parser.add_argument("--sandbox-memory", default="16g", help="As memory_mb in the adapter's task.toml.")
-    parser.add_argument("--sandbox-gpus", default="1", help="docker run --gpus value on GPU hosts (the adapter's parity tasks use 1).")
+    parser.add_argument("--sandbox-gpus", default="0", help="docker run --gpus value; 0 for none, as in the CPU group (the GPU group uses 1).")
     parser.add_argument("--docker-image", default="exp-bench-image")
     parser.add_argument("--output-root", default="outputs/evaluation")
     parser.add_argument("--source-cache", type=Path, default=SOURCE_CACHE_DIR)
