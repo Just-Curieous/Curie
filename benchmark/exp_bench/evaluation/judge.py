@@ -4,6 +4,7 @@ import json
 import sys
 import re
 import subprocess
+import uuid
 from pathlib import Path
 from urllib.parse import urlparse
 from concurrent.futures import ProcessPoolExecutor
@@ -389,7 +390,10 @@ def execute_setup(config, task_counter):
     image_name = config_data["docker_image"]
     base_dir = config_data['base_dir'] # e.g., /home/patkon/Benchmark-Construction
     # Generate a unique container name
-    container_name = f"judge_setup_exec_{task_counter}_{os.getpid()}"
+    # Harbor parity: in run mode each judge runs in a fresh container, where the pid is nearly
+    # always the same, so tasks with the same index would share a name (and the cleanup of
+    # one would remove the other). A random suffix keeps the names unique.
+    container_name = f"judge_setup_exec_{task_counter}_{os.getpid()}_{uuid.uuid4().hex[:8]}"
     
     # skip if the workspace dir does not exists: (meaning we are not in the correct node where the exec gen was generated for this task)
     if not os.path.exists(os.path.join(github_workspace_path)): # we cannot search as os.path.join(base_dir, github_workspace_path) because the host workspace dir is not mounted in the judge container.
