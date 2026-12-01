@@ -36,10 +36,11 @@ Details and caveats are in the adapter's README and `parity_experiment.json`.
 
 Task lists and records, the same files as in the adapter:
 
-- `data/parity_cpu_task_ids.txt`: the 27 tasks parity was run on (the default), whose
-  experiment can finish on CPU within the 30-minute limit.
-- `data/parity_task_ids.txt`: the planned 57-task subset (the 27 plus 30 GPU tasks, which
-  follow with `--sandbox-gpus 1`).
+- `data/parity_cpu_task_ids.txt`: the 27 CPU tasks (the default), whose experiment can finish
+  on CPU within the 30-minute limit.
+- `data/parity_gpu_task_ids.txt`: the 10 GPU tasks, run with `--sandbox-gpus 1` on a
+  single-GPU host.
+- `data/parity_task_ids.txt`: the candidates both lists were taken from.
 - `data/exp_bench_tasks.json.gz`: the adapter's task bundle.
 
 ## Run
@@ -52,15 +53,21 @@ harbor_parity/build_image.sh
 cp harbor_parity/env-parity-agent.sh.example evaluation/setup/env-parity-agent.sh   # fill in
 cp harbor_parity/env-parity-judge.sh.example evaluation/setup/env-parity-judge.sh   # fill in
 
-python harbor_parity/run_parity.py generate --agent-env evaluation/setup/env-parity-agent.sh --iteration 1 2 3
-python harbor_parity/run_parity.py judge --agent-env evaluation/setup/env-parity-agent.sh \
-    --judge-env evaluation/setup/env-parity-judge.sh --iteration 1 2 3
+# one run (iteration) at a time, 6 tasks at once, each generated then judged
+python harbor_parity/run_parity.py run --workers 6 --agent-env evaluation/setup/env-parity-agent.sh \
+    --judge-env evaluation/setup/env-parity-judge.sh --iteration 1
 python harbor_parity/collect_results.py --agent-env evaluation/setup/env-parity-agent.sh \
     --iterations 1 2 3 --harbor-jobs <harbor job dir per run> --out outputs/harbor_parity/parity_results.json
 ```
 
-The reported runs used 16-CPU / 64 GB VMs, the 27 tasks split by paper into 7 groups run at
-the same time (`--task-ids` with one file per group).
+`run` mode matches a Harbor job: `--workers` tasks at once (Harbor's `n_concurrent_trials`),
+each generated and then judged. The workspace is copied right after generation, and judging
+starts from that copy, so a regrade sees what the agent left. Rerunning a task first moves its
+earlier attempt to `attempts/archive/`. As in the adapter, each repository keeps a single commit
+of its masked index after masking, and the execution-check container gets the task's CPU and
+memory limits. GPU tasks: `--task-ids harbor_parity/data/parity_gpu_task_ids.txt --sandbox-gpus 1
+--workers 1` on a single-GPU host. The first parity runs (results above) used the older
+`generate`/`judge` modes, with the papers of each group in turn and the tasks of a paper at once.
 
 Each task gets one attempt per iteration. Rerun rule, the same as for the Harbor jobs: a run
 whose Claude Code stream ends with `success` or `error_max_turns`, or that hits the time

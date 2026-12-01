@@ -269,7 +269,7 @@ def main():
     
     print(f"EXP-Bench main eval is running with the following configuration: {task_config}")
     iterations = task_config.get("iterations", 1)
-    unique_id = datetime.now().strftime("%Y%m%d%H%M%S")
+    unique_id = datetime.now().strftime("%Y%m%d%H%M%S") + task_config.get("unique_id_suffix", "")  # Harbor parity: tasks of one paper run at once
     for iteration in task_config.get("iteration_list") or range(1, iterations + 1):
         # Perform the required operation for each iteration (to be provided later)
         # print(f"Iteration {iteration} ")

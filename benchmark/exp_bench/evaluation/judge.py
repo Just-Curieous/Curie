@@ -407,6 +407,7 @@ def execute_setup(config, task_counter):
             "-v", f"{base_dir}/{github_workspace_path}:/workspace", # we must copy the host workspace dir to this inner container. Note that judge itself is already running in a container. This is counter to what we did for os.path.exists() above.
             "--network=host",
             "-d",
+            *config_data.get("sandbox_docker_args", []),  # Harbor parity: the verifier's CPU and memory limits
         ]
         # Add GPU support if available
         has_gpu = shutil.which("nvidia-smi") is not None and subprocess.call(["nvidia-smi"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0

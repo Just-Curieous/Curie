@@ -14,12 +14,14 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -123,7 +125,8 @@ def is_done(path: Path, mode: str) -> bool:
     return mode == "generate" or "execution_success" in json.loads(path.read_text())
 
 
-def build_config(args, conference, paper_id, rec0, indices, iterations, model_id, tasks_file, scripts_file, setup_apis_dir) -> dict:
+def build_config(args, conference, paper_id, rec0, indices, iterations, model_id, tasks_file, scripts_file, setup_apis_dir,
+                 mode: str | None = None) -> dict:
     """The upstream config fields the harness reads, plus the Harbor parity keys."""
     out = Path(args.output_root) / conference / paper_id / args.agent_name / model_id
     logs = Path(args.output_root) / "logs" / conference / paper_id / args.agent_name / model_id
@@ -136,7 +139,7 @@ def build_config(args, conference, paper_id, rec0, indices, iterations, model_id
         "llm_config_filename": args.agent_env,
         "agent_name": args.agent_name,
         "max_duration_per_task_in_hours": args.max_duration,
-        "mode": args.mode,
+        "mode": mode or args.mode,
         "docker_image": args.docker_image,
         "dockerfile_name": "ExpDockerfile_default",
         "eval_gen_prompt": f"{prompts}/eval_gen_prompt.txt",
@@ -158,7 +161,8 @@ def build_config(args, conference, paper_id, rec0, indices, iterations, model_id
         "pinned_commit": rec0["commit"],
         "pinned_setup_scripts_filename": scripts_file,
         "setup_apis_source": setup_apis_dir,
-        "prune_docker_after_paper": not args.no_prune,
+        "prune_docker_after_paper": not args.no_prune and args.mode != "run",
+        "flatten_git_history": True,
         "claude_code_version": args.claude_code_version,
         "claude_code_flags": args.claude_code_flags,
         "sandbox_docker_args": ["--cpus", str(args.sandbox_cpus), "--memory", args.sandbox_memory],
@@ -166,9 +170,109 @@ def build_config(args, conference, paper_id, rec0, indices, iterations, model_id
     }
 
 
+
+# --------------------------------------------------------------------------- run mode
+# One task at a time per worker, generation then judging, as a Harbor trial runs, so both sides
+# have the same number of agents at once (--workers = Harbor's n_concurrent_trials).
+
+SCORED_STATUSES = {"success", "error_max_turns", "timeout"}  # as collect_results.VALID_STATUSES
+
+
+def task_paths(args, conference, paper_id, model_id, idx, iteration, rec) -> dict:
+    stem = f"{paper_id}_task_index_{idx}_iter_{iteration}_duration_{args.max_duration}"
+    out = EXP_BENCH_DIR / args.output_root / conference / paper_id / args.agent_name / model_id
+    logs = EXP_BENCH_DIR / args.output_root / "logs" / conference / paper_id / args.agent_name / model_id
+    repo_name = os.path.splitext(os.path.basename(rec["github_url"].rstrip("/")))[0]
+    workspace = EXP_BENCH_DIR / "workspace" / f"{repo_name}_eval_task_index_{idx}_iter_{iteration}_duration_{args.max_duration}"
+    return {
+        "stem": stem, "out": out, "logs": logs, "workspace": workspace,
+        "snapshot": workspace.with_name(workspace.name + ".gen-snapshot"),
+        "status": logs / f"{stem}_eval_gen_claude-code_logs.txt.claude-code" / "status.txt",
+    }
+
+
+def archive_attempt(args, paths: dict, task_id: str, iteration: int) -> None:
+    """Move every file of an earlier attempt aside, so a rerun starts clean and the attempt
+    stays on record (attempt ledger)."""
+    found = [f for folder in (paths["out"], paths["logs"]) if folder.is_dir()
+             for f in folder.iterdir() if f.name.startswith(paths["stem"] + "_")]
+    found += [d for d in (paths["workspace"], paths["snapshot"]) if d.exists()]
+    if not found:
+        return
+    dest = EXP_BENCH_DIR / args.output_root / "attempts" / "archive" / f"{task_id}_iter_{iteration}_{datetime.now():%Y%m%d%H%M%S}"
+    dest.mkdir(parents=True, exist_ok=True)
+    for f in found:
+        shutil.move(str(f), str(dest / f.name))
+    log(f"{task_id} iter {iteration}: earlier attempt archived to {dest.relative_to(EXP_BENCH_DIR)}")
+
+
+def run_one(args, job: tuple, ctx: dict) -> str | None:
+    task_id, iteration = job
+    rec = ctx["by_id"][task_id]
+    conference, paper_id, idx = rec["conference"], rec["paper_id"], rec["task_index"]
+    paths = task_paths(args, conference, paper_id, ctx["model_id"], idx, iteration, rec)
+    gen_out = output_file(args, conference, paper_id, ctx["model_id"], idx, iteration, "generate")
+    judge_out = output_file(args, conference, paper_id, ctx["model_id"], idx, iteration, "judge")
+    if is_done(judge_out, "judge") and not args.retry:
+        log(f"{task_id} iter {iteration}: done")
+        return None
+    status = paths["status"].read_text().strip() if paths["status"].exists() else None
+    # A scored generation without a judge result is regraded from its snapshot; anything else
+    # (an infrastructure failure, or --retry) is a fresh attempt, with the old one archived.
+    regrade = not args.retry and is_done(gen_out, "generate") and status in SCORED_STATUSES and paths["snapshot"].exists()
+    tasks_file, scripts_file = ctx["paper_files"][(conference, paper_id)]
+    env = dict(os.environ, PYTHONPATH=str(EXP_BENCH_DIR))
+    config_dir = Path("outputs/evaluation/configs")
+    modes = ["judge"] if regrade else ["generate", "judge"]
+    if not regrade:
+        archive_attempt(args, paths, task_id, iteration)
+    for mode in modes:
+        if mode == "judge":
+            if not gen_out.exists():
+                return f"{task_id} iter {iteration}: no generation output"
+            if paths["snapshot"].exists():  # judge the workspace as the agent left it
+                shutil.rmtree(paths["workspace"], ignore_errors=True)
+                subprocess.run(["cp", "-a", str(paths["snapshot"]), str(paths["workspace"])], check=True)
+        config = build_config(args, conference, paper_id, rec, [idx], [iteration], ctx["model_id"], tasks_file,
+                              scripts_file, ctx["setup_apis_dir"], mode=mode)
+        config["unique_id_suffix"] = f"_t{idx}_i{iteration}"
+        config_path = config_dir / f"harbor_parity_{task_id}_iter_{iteration}_{mode}_config.json"
+        config_path.write_text(json.dumps(config, indent=2))
+        log(f"{task_id} iter {iteration}: {mode}")
+        if subprocess.run([sys.executable, "evaluation/main_eval.py", f"--task_config={config_path}"], env=env,
+                          stdout=ctx["log_file"](task_id, iteration, mode), stderr=subprocess.STDOUT).returncode:
+            return f"{task_id} iter {iteration}: {mode} failed"
+        if mode == "generate" and paths["workspace"].exists():  # kept for an identical regrade
+            shutil.rmtree(paths["snapshot"], ignore_errors=True)
+            subprocess.run(["cp", "-a", str(paths["workspace"]), str(paths["snapshot"])], check=True)
+    return None
+
+
+def run_pool(args, task_ids, by_id, all_records, model_id, setup_apis_dir) -> list[str]:
+    paper_files = {}
+    for task_id in task_ids:
+        key = (by_id[task_id]["conference"], by_id[task_id]["paper_id"])
+        if key not in paper_files:
+            selected = [by_id[t]["task_index"] for t in task_ids if (by_id[t]["conference"], by_id[t]["paper_id"]) == key]
+            paper_files[key] = write_paper_files(key[0], key[1], all_records[key], selected, args.source_cache)
+    run_logs = EXP_BENCH_DIR / args.output_root / "run_logs"
+    run_logs.mkdir(parents=True, exist_ok=True)
+
+    def log_file(task_id, iteration, mode):
+        return open(run_logs / f"{task_id}_iter_{iteration}_{mode}.log", "a")
+
+    ctx = {"by_id": by_id, "model_id": model_id, "paper_files": paper_files,
+           "setup_apis_dir": setup_apis_dir, "log_file": log_file}
+    jobs = [(task_id, it) for it in args.iteration for task_id in task_ids]
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        results = list(pool.map(lambda job: run_one(args, job, ctx), jobs))
+    return [r for r in results if r]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("mode", choices=["generate", "judge"])
+    parser.add_argument("mode", choices=["generate", "judge", "run"],
+                        help="run: each task generated then judged by one of --workers workers (parity runs)")
     parser.add_argument("--task-ids", nargs="+", default=[str(HERE / "data" / "parity_cpu_task_ids.txt")],
                         help="Files with one task id per line and/or literal task ids.")
     parser.add_argument("--bundle", type=Path, default=HERE / "data" / "exp_bench_tasks.json.gz")
@@ -176,7 +280,8 @@ def main() -> None:
     parser.add_argument("--judge-env", help="Judge env file (MODEL, OPENAI_API_KEY, OPENAI_BASE_URL); judge mode only.")
     parser.add_argument("--iteration", type=int, nargs="+", default=[1], help="Iterations (runs) to do, e.g. 1 2 3.")
     parser.add_argument("--max-duration", type=float, default=0.5, help="Agent time limit in hours (upstream default).")
-    parser.add_argument("--parallel", type=int, default=6, help="Tasks of one paper run in parallel.")
+    parser.add_argument("--parallel", type=int, default=6, help="Tasks of one paper run in parallel (generate/judge modes).")
+    parser.add_argument("--workers", type=int, default=6, help="run mode: tasks at once, as Harbor's n_concurrent_trials.")
     parser.add_argument("--agent-name", default="claude-code")
     parser.add_argument("--claude-code-version", default="2.1.330", help="Same as --ak version= on the Harbor side.")
     parser.add_argument("--claude-code-flags", default="--permission-mode=bypassPermissions",
@@ -190,12 +295,13 @@ def main() -> None:
     parser.add_argument("--no-exec-check", action="store_true")
     parser.add_argument("--no-prune", action="store_true", help="Skip upstream's docker prune after each paper.")
     parser.add_argument("--retry", action="store_true",
-                        help="Re-run (paper, iteration) pairs already attempted (default: one attempt per task).")
+                        help="Re-run (paper, iteration) pairs already attempted (default: one attempt per task); "
+                        "in run mode, a fresh attempt for the given tasks, the old one archived.")
     args = parser.parse_args()
 
     os.chdir(EXP_BENCH_DIR)
-    if args.mode == "judge" and not args.judge_env:
-        sys.exit("judge mode needs --judge-env")
+    if args.mode in ("judge", "run") and not args.judge_env:
+        sys.exit(f"{args.mode} mode needs --judge-env")
     for env_file in filter(None, [args.agent_env, args.judge_env]):
         # Sourced inside the container, where only these directories are mounted.
         if not Path(env_file).is_file() or Path(env_file).is_absolute() or Path(env_file).parts[0] not in MOUNTED_DIRS:
@@ -222,6 +328,10 @@ def main() -> None:
     setup_apis_dir = write_setup_apis_dir()
     config_dir = Path("outputs/evaluation/configs")
     config_dir.mkdir(parents=True, exist_ok=True)
+    if args.mode == "run":
+        failures = run_pool(args, task_ids, by_id, all_records, model_id, setup_apis_dir)
+        log("done" + (f"; failed: {failures}" if failures else ""))
+        sys.exit(1 if failures else 0)
     failures = []
     for (conference, paper_id), indices in papers.items():
         indices = sorted(indices)

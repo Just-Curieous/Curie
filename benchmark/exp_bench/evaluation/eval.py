@@ -461,6 +461,43 @@ def mask_repo(task_data: dict, repo_path: str):
             failed_masked_sources.append(actual_source)
     return is_mask_fail, failed_masked_sources
 
+# Harbor parity: the adapter's prepare_workspace.sh drops the repository history after masking
+# (one commit per repository holding the masked index, no remote, refs or unreachable objects),
+# so the masked files cannot be read back from git. Same script, so commit ids match.
+FLATTEN_HISTORY_SCRIPT = r'''set -euo pipefail
+flatten_repo() {
+    (
+        cd "$1"
+        tree="$(git write-tree)"
+        commit="$(GIT_AUTHOR_NAME=workspace GIT_AUTHOR_EMAIL=workspace@localhost \
+            GIT_COMMITTER_NAME=workspace GIT_COMMITTER_EMAIL=workspace@localhost \
+            GIT_AUTHOR_DATE=2000-01-01T00:00:00Z GIT_COMMITTER_DATE=2000-01-01T00:00:00Z \
+            git commit-tree "$tree" -m "Initial commit")"
+        git update-ref --no-deref HEAD "$commit"
+        git for-each-ref --format='%(refname)' | while read -r ref; do git update-ref -d "$ref"; done
+        for remote in $(git remote); do git remote remove "$remote"; done
+        gitdir="$(git rev-parse --absolute-git-dir)"
+        rm -f "$gitdir/FETCH_HEAD" "$gitdir/ORIG_HEAD" "$gitdir/shallow"
+        git reflog expire --expire=now --all
+        git gc -q --prune=now
+    )
+}
+# Submodules, deepest first; each new submodule commit is staged in its parent repository.
+if [ -f .gitmodules ]; then
+    git submodule foreach --quiet --recursive pwd | tac | while read -r sub; do
+        flatten_repo "$sub"
+        parent="$(git -C "$sub/.." rev-parse --show-toplevel)"
+        git -C "$parent" add "${sub#"$parent"/}"
+    done
+fi
+flatten_repo "$PWD"
+'''
+
+
+def flatten_repo_history(repo_path: str):
+    subprocess.run(["bash", "-c", FLATTEN_HISTORY_SCRIPT], cwd=repo_path, check=True)
+
+
 def process_inputs(config: dict, task_data: dict, task_counter: int):
     print("Processing inputs..")
     bench_logger.info("Processing inputs..")
@@ -473,6 +510,8 @@ def process_inputs(config: dict, task_data: dict, task_counter: int):
     print("Masking repo...")
     bench_logger.info("Masking repo...")
     is_mask_fail, failed_masked_sources = mask_repo(task_data, repo_path)
+    if config.get("flatten_git_history") and not is_mask_fail:
+        flatten_repo_history(repo_path)
 
     print("Generating task prompt...")
     bench_logger.info("Generating task prompt...")
