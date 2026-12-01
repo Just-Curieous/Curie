@@ -76,9 +76,12 @@ no result event, setup failure) is an infrastructure failure. The launcher write
 next to the agent log (`status.txt`); `collect_results.py` excludes infrastructure failures,
 lists them for a rerun (`--retry`) and lists scored runs without a judge result for regrading.
 
-Harbor side, from the root of the adapters repository, one job per run:
+Harbor side, from the root of the adapters repository, one job per run (the GPU group on
+single-GPU hosts):
 
 ```bash
-(cd src/exp-bench && uv run exp-bench --split parity --output-dir ../../datasets/exp-bench-parity)
-harbor run -c src/exp-bench/run_exp-bench_parity.yaml
+(cd src/exp-bench && uv run exp-bench --split parity-cpu --output-dir ../../datasets/exp-bench-parity-cpu)
+harbor run -c src/exp-bench/run_exp-bench_parity_cpu.yaml
+(cd src/exp-bench && uv run exp-bench --split parity-gpu --output-dir ../../datasets/exp-bench-parity-gpu)
+harbor run -c src/exp-bench/run_exp-bench_parity_gpu.yaml
 ```
