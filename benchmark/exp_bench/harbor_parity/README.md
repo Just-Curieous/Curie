@@ -39,7 +39,7 @@ Task lists and records, the same files as in the adapter:
 - `data/parity_cpu_task_ids.txt`: the 27 CPU tasks (the default), whose experiment can finish
   on CPU within the 30-minute limit.
 - `data/parity_gpu_task_ids.txt`: the 10 GPU tasks, run with `--sandbox-gpus 1` on a
-  single-GPU host.
+  single-GPU host and a 1-hour agent limit (`--max-duration 1`), as the adapter's GPU parity tasks.
 - `data/parity_task_ids.txt`: the candidates both lists were taken from.
 - `data/exp_bench_tasks.json.gz`: the adapter's task bundle.
 
@@ -66,15 +66,16 @@ starts from that copy, so a regrade sees what the agent left. Rerunning a task f
 earlier attempt to `attempts/archive/`. As in the adapter, each repository keeps a single commit
 of its masked index after masking, and the execution-check container gets the task's CPU and
 memory limits. GPU tasks: `--task-ids harbor_parity/data/parity_gpu_task_ids.txt --sandbox-gpus 1
---workers 1` on a single-GPU host. The first parity runs (results above) used the older
+--workers 1 --max-duration 1` on a single-GPU host. The first parity runs (results above) used the older
 `generate`/`judge` modes, with the papers of each group in turn and the tasks of a paper at once.
 
 ### GPU group on Daytona
 
 The GPU group runs in Daytona GPU sandboxes, as the Harbor side does. `harbor_parity/daytona/launch.py`
 creates one sandbox with an RTX 4090 (8 vCPU / 32 GB) per run, builds the image there and runs
-that run's tasks one at a time (`run_parity.py run --workers 1 --sandbox-gpus 1`), so the agent and
-the execution check each get 1 GPU, 4 CPUs and 16 GB, as a Harbor trial. Docker inside the sandbox
+that run's tasks one at a time (`run_parity.py run --workers 1 --sandbox-gpus 1 --max-duration 1`),
+so the agent and the execution check each get 1 GPU, 4 CPUs and 16 GB, as a Harbor trial, and the
+agent gets 1 hour. Docker inside the sandbox
 reaches the GPU through a CDI spec made without the `disable-device-node-modification` hook, whose
 mount the sandbox does not allow; the harness's `--gpus` flags are unchanged. Needs
 `pip install daytona` and `DAYTONA_API_KEY`; the env files above are uploaded to the sandbox.

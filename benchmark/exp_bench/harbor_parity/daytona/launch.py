@@ -5,8 +5,9 @@
 
 Creates an ephemeral sandbox with one RTX 4090 (8 vCPU / 32 GB / 100 GB) from ./Dockerfile,
 uploads `git archive <commit> benchmark/exp_bench` and the two env files, and starts run.sh,
-which builds upstream's image and runs `run_parity.py run --workers 1 --sandbox-gpus 1`: one task
-at a time, as Harbor runs one trial at a time per Daytona sandbox. It polls, copies the outputs
+which builds upstream's image and runs `run_parity.py run --workers 1 --sandbox-gpus 1
+--max-duration 1`: one task at a time with a 1-hour agent limit, as Harbor runs one trial at a
+time per Daytona sandbox. It polls, copies the outputs
 to --out every --sync-minutes and at the end, then deletes the sandbox (the TTL is a backstop:
 an ephemeral sandbox is deleted with everything in it). Needs DAYTONA_API_KEY and
 `pip install daytona` (tested with 0.238.0).
@@ -75,9 +76,10 @@ def start(daytona: Daytona, args) -> object:
         sandbox.fs.upload_file(Path(local).read_bytes(), f"{REMOTE}/evaluation/setup/{name}")
     sandbox.process.exec(f"chmod 600 {REMOTE}/evaluation/setup/env-parity-*.sh", timeout=60)
     tasks = " ".join(args.tasks)
-    sandbox.process.exec(f"setsid nohup bash /root/run.sh {args.iteration} {tasks} > /root/logs/run.out 2>&1 < /dev/null &",
+    sandbox.process.exec(f"setsid nohup bash /root/run.sh {args.iteration} {float(args.max_duration):g} {tasks} "
+                         "> /root/logs/run.out 2>&1 < /dev/null &",
                          timeout=60)
-    log(f"run.sh started: iteration {args.iteration}, tasks {tasks}")
+    log(f"run.sh started: iteration {args.iteration}, {float(args.max_duration):g} h agent limit, tasks {tasks}")
     return sandbox
 
 
@@ -86,6 +88,7 @@ def main() -> int:
     p.add_argument("--iteration", type=int, help="Parity run (iteration) to do.")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--attach", help="Resume polling a running sandbox (id) instead of starting one.")
+    p.add_argument("--max-duration", default="1", help="Agent time limit in hours (the GPU group uses 1).")
     p.add_argument("--commit", default="HEAD", help="Commit of this repository to run.")
     p.add_argument("--agent-env", default=str(EXP_BENCH_DIR / "evaluation/setup/env-parity-agent.sh"))
     p.add_argument("--judge-env", default=str(EXP_BENCH_DIR / "evaluation/setup/env-parity-judge.sh"))

@@ -50,6 +50,13 @@ def read_task_ids(values: list[str]) -> list[str]:
     return ids
 
 
+def hours(value: str) -> float | int:
+    """Agent time limit in hours, an int when whole (1, not 1.0), as upstream's judge config
+    (run_parallel_judge_evals.py) and the adapter render it in file names and the prompt."""
+    number = float(value)
+    return int(number) if number.is_integer() else number
+
+
 def model_identifier(env_file: Path) -> str:
     """evaluation/parallel_eval.py:extract_model_identifier (names the output folder)."""
     for line in env_file.read_text().splitlines():
@@ -279,7 +286,8 @@ def main() -> None:
     parser.add_argument("--agent-env", required=True, help='Agent env file (export MODEL="..." plus credentials).')
     parser.add_argument("--judge-env", help="Judge env file (MODEL, OPENAI_API_KEY, OPENAI_BASE_URL); judge mode only.")
     parser.add_argument("--iteration", type=int, nargs="+", default=[1], help="Iterations (runs) to do, e.g. 1 2 3.")
-    parser.add_argument("--max-duration", type=float, default=0.5, help="Agent time limit in hours (upstream default).")
+    parser.add_argument("--max-duration", type=hours, default=0.5,
+                        help="Agent time limit in hours: 0.5 (upstream default) for the CPU group, 1 for the GPU group.")
     parser.add_argument("--parallel", type=int, default=6, help="Tasks of one paper run in parallel (generate/judge modes).")
     parser.add_argument("--workers", type=int, default=6, help="run mode: tasks at once, as Harbor's n_concurrent_trials.")
     parser.add_argument("--agent-name", default="claude-code")

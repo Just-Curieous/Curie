@@ -1,8 +1,9 @@
 #!/bin/bash
 # Inside the Daytona GPU sandbox: start Docker with GPU support, build upstream's image and run
-# the original harness (Curie harbor-parity branch) in run mode. Usage: run.sh <iteration> <task id|file>...
+# the original harness (Curie harbor-parity branch) in run mode.
+# Usage: run.sh <iteration> <agent time limit in hours> <task id|file>...
 set -uo pipefail
-ITER=$1; shift
+ITER=$1; HOURS=$2; shift 2
 L=/root/logs; mkdir -p $L
 stage() { echo "STAGE $(date -u +%H:%M:%S) $*"; }
 finish() { stage "done rc=$1"; echo "$1" > /root/done; exit 0; }
@@ -35,8 +36,8 @@ cd /root/Curie/benchmark/exp_bench
 stage "build exp-bench-image"
 harbor_parity/build_image.sh > $L/build.log 2>&1 || finish build-failed
 
-stage "run_parity iteration $ITER"
-python3 harbor_parity/run_parity.py run --workers 1 --sandbox-gpus 1 --iteration "$ITER" \
+stage "run_parity iteration $ITER, ${HOURS} h agent limit"
+python3 harbor_parity/run_parity.py run --workers 1 --sandbox-gpus 1 --iteration "$ITER" --max-duration "$HOURS" \
     --agent-env evaluation/setup/env-parity-agent.sh --judge-env evaluation/setup/env-parity-judge.sh \
     --task-ids "$@" > $L/run_parity.log 2>&1
 rc=$?
