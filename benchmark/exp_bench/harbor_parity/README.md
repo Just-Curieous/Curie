@@ -69,6 +69,23 @@ memory limits. GPU tasks: `--task-ids harbor_parity/data/parity_gpu_task_ids.txt
 --workers 1` on a single-GPU host. The first parity runs (results above) used the older
 `generate`/`judge` modes, with the papers of each group in turn and the tasks of a paper at once.
 
+### GPU group on Daytona
+
+The GPU group runs in Daytona GPU sandboxes, as the Harbor side does. `harbor_parity/daytona/launch.py`
+creates one sandbox with an RTX 4090 (8 vCPU / 32 GB) per run, builds the image there and runs
+that run's tasks one at a time (`run_parity.py run --workers 1 --sandbox-gpus 1`), so the agent and
+the execution check each get 1 GPU, 4 CPUs and 16 GB, as a Harbor trial. Docker inside the sandbox
+reaches the GPU through a CDI spec made without the `disable-device-node-modification` hook, whose
+mount the sandbox does not allow; the harness's `--gpus` flags are unchanged. Needs
+`pip install daytona` and `DAYTONA_API_KEY`; the env files above are uploaded to the sandbox.
+
+```bash
+python harbor_parity/daytona/launch.py --iteration 1 --out outputs/daytona/it1 harbor_parity/data/parity_gpu_task_ids.txt
+```
+
+The sandbox is ephemeral and is deleted at the end: the launcher copies the outputs every hour and
+when the run ends, and `--attach <sandbox id> --out <dir>` resumes polling after an interruption.
+
 Each task gets one attempt per iteration. Rerun rule, the same as for the Harbor jobs: a run
 whose Claude Code stream ends with `success` or `error_max_turns`, or that hits the time
 limit, is a result (0 without an answer); any other run (API error, `error_during_execution`,
