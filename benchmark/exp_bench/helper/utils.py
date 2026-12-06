@@ -69,7 +69,7 @@ def get_model_context_length() -> int:
         "gemini-2.5-pro-preview-03-25": 200000,
     }
     model_name = get_model_name()
-    if model_name.startswith("claude-"):  # Harbor parity: 1M-token Claude judges, counted with tiktoken
+    if model_name.startswith(("claude-", "deepseek-flash", "deepseek-v4")):  # Harbor parity: 1M-token Claude and DeepSeek judges, counted with tiktoken
         return 650000
     return context_length_dict.get(model_name, 30000)
 
