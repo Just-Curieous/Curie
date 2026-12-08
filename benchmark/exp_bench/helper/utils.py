@@ -126,7 +126,10 @@ class TokenCounter:
             bench_logger.debug(f"Warning: model {self.model_name} not found in tiktoken. Using cl100k_base encoding.")
             encoding = tiktoken.get_encoding("cl100k_base")
         try:
-            token_count = len(encoding.encode(string))
+            # Harbor parity: count special-token text (e.g. <|endoftext|> in tokenizer files an agent
+            # commits) as text, as the Harbor adapter does; otherwise tiktoken raises, this returns 0
+            # and the judge sends an oversized patch in one request
+            token_count = len(encoding.encode(string, disallowed_special=()))
             return token_count
         except Exception as e:
             bench_logger.error(f"Error in token counting: {e}")
