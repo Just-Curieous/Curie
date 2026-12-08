@@ -34,7 +34,15 @@ docker run --rm --gpus 1 ubuntu:24.04 nvidia-smi -L > $L/gpu-check.txt 2>&1 || f
 
 cd /root/Curie/benchmark/exp_bench
 stage "build exp-bench-image"
-harbor_parity/build_image.sh > $L/build.log 2>&1 || finish build-failed
+# up to 3 tries: upstream's image build fetches micromamba from micro.mamba.pm, which sometimes
+# returns a corrupt archive; Docker's layer cache resumes at the failed step
+for try in 1 2 3; do
+    harbor_parity/build_image.sh > $L/build.log 2>&1 && break
+    cp $L/build.log $L/build-failed-$try.log
+    [ $try = 3 ] && finish build-failed
+    stage "build failed (try $try), retrying in 60 s"
+    sleep 60
+done
 
 stage "run_parity iteration $ITER, ${HOURS} h agent limit"
 python3 harbor_parity/run_parity.py run --workers 1 --sandbox-gpus 1 --iteration "$ITER" --max-duration "$HOURS" \
