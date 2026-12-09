@@ -314,7 +314,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.iterations and not (args.agent_env or args.model_id):
         parser.error("--agent-env or --model-id is required for the original side")
-    args.duration = str(float(args.duration)) if args.duration.replace(".", "", 1).isdigit() else args.duration
+    # as upstream writes it in file names: 0.5, 1, 4 (not 1.0)
+    args.duration = f"{float(args.duration):g}" if args.duration.replace(".", "", 1).isdigit() else args.duration
 
     task_ids = read_task_ids(args.task_ids)
     original = load_original(args, task_ids) if args.iterations else []

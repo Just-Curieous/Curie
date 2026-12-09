@@ -1,13 +1,13 @@
-"""Run one parity iteration of the GPU group in a Daytona GPU sandbox (see harbor_parity/README.md).
+"""Run GPU-group parity tasks in a Daytona GPU sandbox (see harbor_parity/README.md).
 
-    python harbor_parity/daytona/launch.py --iteration 1 --out <dir> harbor_parity/data/parity_gpu_task_ids.txt
+    python harbor_parity/daytona/launch.py --iteration 1 --max-duration 4 --out <dir> <task id or id file>
     python harbor_parity/daytona/launch.py --attach <sandbox id> --out <dir>   # resume polling
 
 Creates an ephemeral sandbox with one RTX 4090 (8 vCPU / 32 GB / 100 GB) from ./Dockerfile,
 uploads `git archive <commit> benchmark/exp_bench` and the two env files, and starts run.sh,
 which builds upstream's image and runs `run_parity.py run --workers 1 --sandbox-gpus 1
---max-duration 1`: one task at a time with a 1-hour agent limit, as Harbor runs one trial at a
-time per Daytona sandbox. It polls, copies the outputs
+--max-duration <hours>`: one task at a time, as Harbor runs one trial per Daytona sandbox (the
+parity runs passed one task per sandbox and 4 hours). It polls, copies the outputs
 to --out every --sync-minutes and at the end, then deletes the sandbox (the TTL is a backstop:
 an ephemeral sandbox is deleted with everything in it). Needs DAYTONA_API_KEY and
 `pip install daytona` (tested with 0.238.0).
@@ -88,7 +88,7 @@ def main() -> int:
     p.add_argument("--iteration", type=int, help="Parity run (iteration) to do.")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--attach", help="Resume polling a running sandbox (id) instead of starting one.")
-    p.add_argument("--max-duration", default="1", help="Agent time limit in hours (the GPU group uses 1).")
+    p.add_argument("--max-duration", default="1", help="Agent time limit in hours (the GPU parity runs used 4).")
     p.add_argument("--commit", default="HEAD", help="Commit of this repository to run.")
     p.add_argument("--agent-env", default=str(EXP_BENCH_DIR / "evaluation/setup/env-parity-agent.sh"))
     p.add_argument("--judge-env", default=str(EXP_BENCH_DIR / "evaluation/setup/env-parity-judge.sh"))

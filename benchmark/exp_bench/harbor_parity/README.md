@@ -7,19 +7,23 @@ harness behaves as upstream.
 
 ## Results
 
-Claude Code 2.1.330 with `claude-haiku-5-5` as agent and judge, 27 tasks, 3 runs per side
-(percent, mean ± sample SEM). The run ranges overlap on all four metrics.
+Claude Code 2.1.330 with `deepseek-flash` as agent and judge on both sides (percent, mean ±
+sample SEM over runs): the CPU group (27 tasks, 3 runs, 1-hour agent limit) and the GPU group
+(10 tasks on Daytona RTX 4090 sandboxes, 2 complete runs, 4-hour agent limit). Details,
+including the two CPU-group metrics whose run ranges do not overlap (conclusion and
+`all_correct_and_execution`; pooling both groups over runs 1–2 does not change that), are in the
+adapter's README.
 
-| Metric | This harness | Harbor adapter |
-|---|---|---|
-| Conclusion (C) | 27.16 ± 3.27 | 29.63 ± 3.70 |
-| Design (D) | 36.41 ± 4.79 | 43.70 ± 2.06 |
-| Implementation (I) | 59.21 ± 0.87 | 54.23 ± 1.87 |
-| Execution (E) | 54.32 ± 3.27 | 62.96 ± 5.66 |
+| Metric | CPU: this harness | CPU: Harbor adapter | GPU: this harness | GPU: Harbor adapter |
+|---|---|---|---|---|
+| Conclusion (C) | 41.97 ± 2.47 | 54.32 ± 3.27 | 30.00 ± 0.00 | 30.00 ± 0.00 |
+| Design (D) | 50.06 ± 3.19 | 55.74 ± 5.09 | 60.40 ± 13.80 | 59.65 ± 1.45 |
+| Implementation (I) | 64.26 ± 2.58 | 64.17 ± 6.02 | 52.35 ± 8.65 | 61.95 ± 7.65 |
+| Execution (E) | 59.26 ± 2.14 | 56.79 ± 3.27 | 30.00 ± 10.00 | 45.00 ± 5.00 |
 
 Raw outputs of both sides:
 [harborframework/parity-experiments#331](https://huggingface.co/datasets/harborframework/parity-experiments/discussions/331)
-(files in [jingjia/exp-bench-parity-experiments](https://huggingface.co/datasets/jingjia/exp-bench-parity-experiments/tree/eed8b028ea51e291860d0e512d94913d0a955dae/adapters/exp-bench)).
+(files in [jingjia/exp-bench-parity-experiments](https://huggingface.co/datasets/jingjia/exp-bench-parity-experiments/tree/main/adapters/exp-bench)).
 Details and caveats are in the adapter's README and `parity_experiment.json`.
 
 ## Changes to the harness
@@ -31,15 +35,17 @@ Details and caveats are in the adapter's README and `parity_experiment.json`.
 | Ground-truth sources at the pinned commit | `evaluation/judge.py`, `helper/utils.py:concatenate_setup_scripts` | Upstream downloads them from `main`/`master` at judge time. |
 | OpenAI-compatible judge endpoint, Claude judges | `model.py` | Upstream supports Azure only. Claude models need a non-empty user turn, a strict JSON schema and no temperature; prompts are unchanged. |
 | Monitor log truncated to the judge context; patch chunks leave room for the reference files | `evaluation/judge.py`, `helper/utils.py` | Upstream fails with a context-length error on long logs or when large reference files are added to full-size chunks; same rules as the adapter. |
+| Judge token counter counts special-token text | `helper/utils.py:count_output_tokens` | Upstream calls tiktoken without `disallowed_special=()`, so a patch that contains text such as `<|endoftext|>` makes it return 0 and the judge sends the whole patch in one request, which can exceed the model's context. The adapter's counter always passed it; added after one GPU-run judge failed (commit `0695d1c`). |
+| Image-build retry | `harbor_parity/daytona/run.sh` | Upstream's build downloads micromamba, which sometimes arrived corrupt; the runner tries the build up to 3 times. |
 | Build arguments for version pins | `ExpDockerfile_default`, `build_image.sh` | The floating versions upstream installs no longer build the image. |
 | Selected iterations, optional docker prune, `docker exec -i` | `evaluation/main_eval.py` | Run 2 and 3 separately; keep other containers on shared hosts; run without a TTY. |
 
 Task lists and records, the same files as in the adapter:
 
-- `data/parity_cpu_task_ids.txt`: the 27 CPU tasks (the default), whose experiment can finish
-  on CPU within the 30-minute limit.
+- `data/parity_cpu_task_ids.txt`: the 27 CPU tasks (the default), whose experiment can run on
+  CPU; the parity runs gave them a 1-hour agent limit (`--max-duration 1`).
 - `data/parity_gpu_task_ids.txt`: the 10 GPU tasks, run with `--sandbox-gpus 1` on a
-  single-GPU host and a 1-hour agent limit (`--max-duration 1`), as the adapter's GPU parity tasks.
+  single-GPU host and a 4-hour agent limit (`--max-duration 4`), as the adapter's GPU parity tasks.
 - `data/parity_task_ids.txt`: the candidates both lists were taken from.
 - `data/exp_bench_tasks.json.gz`: the adapter's task bundle.
 
@@ -54,11 +60,15 @@ cp harbor_parity/env-parity-agent.sh.example evaluation/setup/env-parity-agent.s
 cp harbor_parity/env-parity-judge.sh.example evaluation/setup/env-parity-judge.sh   # fill in
 
 # one run (iteration) at a time, 6 tasks at once, each generated then judged
-python harbor_parity/run_parity.py run --workers 6 --agent-env evaluation/setup/env-parity-agent.sh \
+python harbor_parity/run_parity.py run --workers 6 --max-duration 1 --agent-env evaluation/setup/env-parity-agent.sh \
     --judge-env evaluation/setup/env-parity-judge.sh --iteration 1
-python harbor_parity/collect_results.py --agent-env evaluation/setup/env-parity-agent.sh \
+python harbor_parity/collect_results.py --agent-env evaluation/setup/env-parity-agent.sh --duration 1 \
     --iterations 1 2 3 --harbor-jobs <harbor job dir per run> --out outputs/harbor_parity/parity_results.json
 ```
+
+`--duration` is the agent limit in hours as it appears in the output file names (1 for the CPU
+parity runs, 4 for the GPU ones). The GPU launcher writes one output folder per (run, task);
+copy their `outputs/evaluation` trees into one before collecting.
 
 `run` mode matches a Harbor job: `--workers` tasks at once (Harbor's `n_concurrent_trials`),
 each generated and then judged. The workspace is copied right after generation, and judging
@@ -66,22 +76,22 @@ starts from that copy, so a regrade sees what the agent left. Rerunning a task f
 earlier attempt to `attempts/archive/`. As in the adapter, each repository keeps a single commit
 of its masked index after masking, and the execution-check container gets the task's CPU and
 memory limits. GPU tasks: `--task-ids harbor_parity/data/parity_gpu_task_ids.txt --sandbox-gpus 1
---workers 1 --max-duration 1` on a single-GPU host. The first parity runs (results above) used the older
+--workers 1 --max-duration 4` on a single-GPU host. The first, superseded parity runs used the older
 `generate`/`judge` modes, with the papers of each group in turn and the tasks of a paper at once.
 
 ### GPU group on Daytona
 
 The GPU group runs in Daytona GPU sandboxes, as the Harbor side does. `harbor_parity/daytona/launch.py`
-creates one sandbox with an RTX 4090 (8 vCPU / 32 GB) per run, builds the image there and runs
-that run's tasks one at a time (`run_parity.py run --workers 1 --sandbox-gpus 1 --max-duration 1`),
-so the agent and the execution check each get 1 GPU, 4 CPUs and 16 GB, as a Harbor trial, and the
-agent gets 1 hour. Docker inside the sandbox
+creates one sandbox with an RTX 4090 (8 vCPU / 32 GB), builds the image there and runs the given
+tasks one at a time (`run_parity.py run --workers 1 --sandbox-gpus 1 --max-duration <hours>`), so
+the agent and the execution check each get 1 GPU, 4 CPUs and 16 GB, as a Harbor trial. The parity
+runs gave every (run, task) its own sandbox, 4 at a time, with a 4-hour agent limit. Docker inside the sandbox
 reaches the GPU through a CDI spec made without the `disable-device-node-modification` hook, whose
 mount the sandbox does not allow; the harness's `--gpus` flags are unchanged. Needs
 `pip install daytona` and `DAYTONA_API_KEY`; the env files above are uploaded to the sandbox.
 
 ```bash
-python harbor_parity/daytona/launch.py --iteration 1 --out outputs/daytona/it1 harbor_parity/data/parity_gpu_task_ids.txt
+python harbor_parity/daytona/launch.py --iteration 1 --max-duration 4 --disk 150 --out outputs/daytona/it1-<task> <task>
 ```
 
 The sandbox is ephemeral and is deleted at the end: the launcher copies the outputs every hour and
@@ -95,7 +105,7 @@ next to the agent log (`status.txt`); `collect_results.py` excludes infrastructu
 lists them for a rerun (`--retry`) and lists scored runs without a judge result for regrading.
 
 Harbor side, from the root of the adapters repository, one job per run (the GPU group on
-single-GPU hosts):
+Daytona, 4 trials at a time):
 
 ```bash
 (cd src/exp-bench && uv run exp-bench --split parity-cpu --output-dir ../../datasets/exp-bench-parity-cpu)
