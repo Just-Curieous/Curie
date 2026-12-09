@@ -198,6 +198,14 @@ def task_paths(args, conference, paper_id, model_id, idx, iteration, rec) -> dic
     }
 
 
+def remove_tree(path: Path) -> None:
+    """Delete a directory; fail if anything is left (for example root-owned files when run as
+    non-root), since `cp -a src path` would then nest the copy inside the old directory."""
+    shutil.rmtree(path, ignore_errors=True)
+    if path.exists():
+        raise RuntimeError(f"could not remove {path} (files owned by another user?)")
+
+
 def archive_attempt(args, paths: dict, task_id: str, iteration: int) -> None:
     """Move every file of an earlier attempt aside, so a rerun starts clean and the attempt
     stays on record (attempt ledger)."""
@@ -220,12 +228,14 @@ def run_one(args, job: tuple, ctx: dict) -> str | None:
     paths = task_paths(args, conference, paper_id, ctx["model_id"], idx, iteration, rec)
     gen_out = output_file(args, conference, paper_id, ctx["model_id"], idx, iteration, "generate")
     judge_out = output_file(args, conference, paper_id, ctx["model_id"], idx, iteration, "judge")
+    # A task with a judge result counts as done, whatever its agent status: collect_results.py
+    # lists infrastructure failures, which get a fresh attempt only with --retry and their ids.
     if is_done(judge_out, "judge") and not args.retry:
         log(f"{task_id} iter {iteration}: done")
         return None
     status = paths["status"].read_text().strip() if paths["status"].exists() else None
     # A scored generation without a judge result is regraded from its snapshot; anything else
-    # (an infrastructure failure, or --retry) is a fresh attempt, with the old one archived.
+    # (no generation, an unscored one, or --retry) is a fresh attempt, with the old one archived.
     regrade = not args.retry and is_done(gen_out, "generate") and status in SCORED_STATUSES and paths["snapshot"].exists()
     tasks_file, scripts_file = ctx["paper_files"][(conference, paper_id)]
     env = dict(os.environ, PYTHONPATH=str(EXP_BENCH_DIR))
@@ -238,7 +248,7 @@ def run_one(args, job: tuple, ctx: dict) -> str | None:
             if not gen_out.exists():
                 return f"{task_id} iter {iteration}: no generation output"
             if paths["snapshot"].exists():  # judge the workspace as the agent left it
-                shutil.rmtree(paths["workspace"], ignore_errors=True)
+                remove_tree(paths["workspace"])
                 subprocess.run(["cp", "-a", str(paths["snapshot"]), str(paths["workspace"])], check=True)
         config = build_config(args, conference, paper_id, rec, [idx], [iteration], ctx["model_id"], tasks_file,
                               scripts_file, ctx["setup_apis_dir"], mode=mode)
@@ -250,9 +260,22 @@ def run_one(args, job: tuple, ctx: dict) -> str | None:
                           stdout=ctx["log_file"](task_id, iteration, mode), stderr=subprocess.STDOUT).returncode:
             return f"{task_id} iter {iteration}: {mode} failed"
         if mode == "generate" and paths["workspace"].exists():  # kept for an identical regrade
-            shutil.rmtree(paths["snapshot"], ignore_errors=True)
+            remove_tree(paths["snapshot"])
             subprocess.run(["cp", "-a", str(paths["workspace"]), str(paths["snapshot"])], check=True)
+    # (d) the snapshot is only needed until the judge has a result
+    if args.prune_snapshots and is_done(judge_out, "judge"):
+        shutil.rmtree(paths["snapshot"], ignore_errors=True)
     return None
+
+
+def run_one_safe(args, job: tuple, ctx: dict) -> str | None:
+    """run_one, with an exception (a failed copy, say) reported as that task's failure so the
+    other tasks finish and the summary line lists it."""
+    try:
+        return run_one(args, job, ctx)
+    except Exception as e:  # noqa: BLE001
+        log(f"{job[0]} iter {job[1]}: {type(e).__name__}: {e}")
+        return f"{job[0]} iter {job[1]}: {type(e).__name__}: {e}"
 
 
 def run_pool(args, task_ids, by_id, all_records, model_id, setup_apis_dir) -> list[str]:
@@ -272,7 +295,7 @@ def run_pool(args, task_ids, by_id, all_records, model_id, setup_apis_dir) -> li
            "setup_apis_dir": setup_apis_dir, "log_file": log_file}
     jobs = [(task_id, it) for it in args.iteration for task_id in task_ids]
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        results = list(pool.map(lambda job: run_one(args, job, ctx), jobs))
+        results = list(pool.map(lambda job: run_one_safe(args, job, ctx), jobs))
     return [r for r in results if r]
 
 
@@ -302,6 +325,9 @@ def main() -> None:
     parser.add_argument("--source-cache", type=Path, default=SOURCE_CACHE_DIR)
     parser.add_argument("--no-exec-check", action="store_true")
     parser.add_argument("--no-prune", action="store_true", help="Skip upstream's docker prune after each paper.")
+    parser.add_argument("--prune-snapshots", action="store_true",
+                        help="run mode: delete a task's post-generation workspace copy once it has a judge result "
+                        "(default: keep it, as in the parity runs; it is a full copy of the workspace).")
     parser.add_argument("--retry", action="store_true",
                         help="Re-run (paper, iteration) pairs already attempted (default: one attempt per task); "
                         "in run mode, a fresh attempt for the given tasks, the old one archived.")

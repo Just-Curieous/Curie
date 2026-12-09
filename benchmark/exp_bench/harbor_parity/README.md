@@ -72,8 +72,14 @@ copy their `outputs/evaluation` trees into one before collecting.
 
 `run` mode matches a Harbor job: `--workers` tasks at once (Harbor's `n_concurrent_trials`),
 each generated and then judged. The workspace is copied right after generation, and judging
-starts from that copy, so a regrade sees what the agent left. Rerunning a task first moves its
-earlier attempt to `attempts/archive/`. As in the adapter, each repository keeps a single commit
+starts from that copy, so a regrade sees what the agent left; the copy is kept unless
+`--prune-snapshots` is given (the parity runs kept it). A task with a judge result counts as done,
+whatever its agent status: infrastructure failures, which `collect_results.py` lists, get a fresh
+attempt with `--retry --task-ids <ids>`. Rerunning a task first moves its earlier attempt to
+`attempts/archive/`. Run it as root (as in the Modal and Daytona sandboxes): the agent container
+leaves root-owned files in the workspace, and a workspace or copy that cannot be removed stops
+that task with an error. A task that raises an error is reported in the final summary line and
+the other tasks go on. As in the adapter, each repository keeps a single commit
 of its masked index after masking, and the execution-check container gets the task's CPU and
 memory limits. GPU tasks: `--task-ids harbor_parity/data/parity_gpu_task_ids.txt --sandbox-gpus 1
 --workers 1 --max-duration 4` on a single-GPU host. The first, superseded parity runs used the older
